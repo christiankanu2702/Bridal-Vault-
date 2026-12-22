@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "SlugIndexEntry": {
+      "title": "SlugIndexEntry",
+      "description": "Public slug-to-shop routing index managed strictly by server-side Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "trial", "suspended"] },
+        "galleryPublished": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "status", "galleryPublished"]
+    },
+    "Shop": {
+      "title": "Shop",
+      "description": "Multi-tenant bridal rental boutique configuration and plan quota state.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "status": { "type": "string", "enum": ["active", "trial", "suspended"] },
+        "planTier": { "type": "string", "enum": ["atelier_starter", "boutique_pro", "maison_enterprise"] },
+        "country": { "type": "string", "maxLength": 80 },
+        "regionState": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "currency": { "type": "string", "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "bufferDaysBefore": { "type": "integer" },
+        "bufferDaysAfter": { "type": "integer" },
+        "softHoldMinutes": { "type": "integer" },
+        "defaultDepositRate": { "type": "number" },
+        "agreementTemplate": { "type": "string", "maxLength": 10000 },
+        "agreementVersion": { "type": "integer" },
+        "whatsappFooter": { "type": "string", "maxLength": 500 },
+        "whatsappNumber": { "type": "string", "maxLength": 32 },
+        "receiptIncludePhotosDefault": { "type": "boolean" },
+        "printFormat": { "type": "string", "enum": ["a4", "thermal"] },
+        "logoPath": { "type": "string", "maxLength": 512 },
+        "bannerPath": { "type": "string", "maxLength": 512 },
+        "bio": { "type": "string", "maxLength": 1000 },
+        "noindex": { "type": "boolean" },
+        "galleryPublished": { "type": "boolean" },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["shopId", "ownerUid", "name", "slug", "status", "planTier", "timezone", "currency"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "Tenant RBAC membership record scoped under shops/{shopId}/memberships/{uid}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "staff", "tailor", "cleaner"] },
+        "status": { "type": "string", "enum": ["active", "invited", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "status"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Rental garment or quantity-tracked accessory scoped to a shop.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "trackingType": { "type": "string", "enum": ["unique", "quantity"] },
+        "size": { "type": "string", "maxLength": 40 },
+        "color": { "type": "string", "maxLength": 60 },
+        "quantityOnHand": { "type": "integer" },
+        "rentalPriceMinor": { "type": "integer" },
+        "depositMinor": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 3 },
+        "state": { "type": "string", "enum": ["available", "soft_hold", "reserved", "out", "cleaning", "alterations", "damaged", "retired"] },
+        "isPublic": { "type": "boolean" },
+        "showPublicPricing": { "type": "boolean" },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["sku", "name", "trackingType", "rentalPriceMinor", "depositMinor", "currency", "state", "isPublic"]
+    },
+    "Bundle": {
+      "title": "Bundle",
+      "description": "Bundle of rental items supporting partial check-out and split returns.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 160 },
+        "rentalPriceMinor": { "type": "integer" },
+        "depositMinor": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 3 },
+        "isPublic": { "type": "boolean" },
+        "showPublicPricing": { "type": "boolean" }
+      },
+      "required": ["sku", "name", "rentalPriceMinor", "depositMinor", "currency", "isPublic"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Rental or fitting reservation with buffer-aware dates and agreement snapshot.",
+      "type": "object",
+      "properties": {
+        "bookingCode": { "type": "string", "maxLength": 40 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 160 },
+        "kind": { "type": "string", "enum": ["rental", "fitting"] },
+        "startDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending_request", "soft_hold", "reserved", "out", "cleaning", "alterations", "damaged", "returned", "rescheduled", "cancelled", "no_show"] },
+        "fulfillmentMode": { "type": "string", "enum": ["pickup", "local_courier", "waybill"] },
+        "agreementVersion": { "type": "integer" },
+        "agreementSnapshot": { "type": "string", "maxLength": 10000 },
+        "currency": { "type": "string", "maxLength": 3 },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["bookingCode", "customerName", "kind", "startDate", "endDate", "timezone", "status", "fulfillmentMode", "currency"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Private customer PII record restricted to staff and owner roles.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 400 },
+        "isDemo": { "type": "boolean" }
+      },
+      "required": ["fullName", "phone"]
+    },
+    "Alteration": {
+      "title": "Alteration",
+      "description": "Reversible or permanent garment alteration task assigned to a tailor.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "assignedTailorUid": { "type": "string", "maxLength": 128 },
+        "isReversible": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed", "reversed"] }
+      },
+      "required": ["bookingId", "itemId", "isReversible", "status"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable split financial entry locked to its write-time ISO currency.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "maxLength": 128 },
+        "bookingId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["rental", "deposit", "refund", "fee", "forfeiture"] },
+        "amountMinor": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 3 },
+        "method": { "type": "string", "maxLength": 64 },
+        "reference": { "type": "string", "maxLength": 160 },
+        "verificationStatus": { "type": "string", "enum": ["pending_verification", "verified", "rejected"] },
+        "overrideReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "bookingId", "type", "amountMinor", "currency", "method", "verificationStatus", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only operational audit record scoped to a tenant shop.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "enum": ["owner", "staff", "tailor", "cleaner"] },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 80 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "actorUid", "actorRole", "action", "targetType", "targetId", "createdAt"]
+    },
+    "BillingSubmission": {
+      "title": "BillingSubmission",
+      "description": "Owner-submitted bank transfer proof awaiting SuperAdmin verification.",
+      "type": "object",
+      "properties": {
+        "planTierRequested": { "type": "string", "enum": ["atelier_starter", "boutique_pro", "maison_enterprise"] },
+        "amountMinor": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 3 },
+        "reference": { "type": "string", "maxLength": 160 },
+        "proofPath": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["pending_verification", "verified", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planTierRequested", "status", "createdAt"]
+    },
+    "SlugHistory": {
+      "title": "SlugHistory",
+      "description": "Previous shop slugs mapping to current shopId for public redirects.",
+      "type": "object",
+      "properties": {
+        "oldSlug": { "type": "string", "maxLength": 64 },
+        "newSlug": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["oldSlug", "newSlug", "createdAt"]
+    },
+    "QrLabel": {
+      "title": "QrLabel",
+      "description": "Generated QR/SKU label sheet entry scoped to a shop.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "maxLength": 64 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "format": { "type": "string", "enum": ["a4", "thermal"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "format", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/slugIndex/{slug}": {
+      "schema": { "$ref": "#/entities/SlugIndexEntry" },
+      "description": "Server-managed public slug lookup map."
+    },
+    "/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/Shop" },
+      "description": "Root tenant document for each bridal rental boutique."
+    },
+    "/shops/{shopId}/memberships/{uid}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Role-based access control membership records."
+    },
+    "/shops/{shopId}/slugHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/SlugHistory" },
+      "description": "Historical slug redirects for public storefront routes."
+    },
+    "/shops/{shopId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Unique garments and quantity-tracked rental accessories."
+    },
+    "/shops/{shopId}/bundles/{bundleId}": {
+      "schema": { "$ref": "#/entities/Bundle" },
+      "description": "Composable bundles with line-item component references."
+    },
+    "/shops/{shopId}/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Private customer bookings and fitting appointments."
+    },
+    "/shops/{shopId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Private customer PII records."
+    },
+    "/shops/{shopId}/alterations/{altId}": {
+      "schema": { "$ref": "#/entities/Alteration" },
+      "description": "Tailor alteration tickets and reversible notes."
+    },
+    "/shops/{shopId}/ledgerEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Append-only split rental and caution-deposit ledger."
+    },
+    "/shops/{shopId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit trail."
+    },
+    "/shops/{shopId}/qrLabels/{labelId}": {
+      "schema": { "$ref": "#/entities/QrLabel" },
+      "description": "Printable garment QR/SKU label records."
+    },
+    "/shops/{shopId}/billingSubmissions/{subId}": {
+      "schema": { "$ref": "#/entities/BillingSubmission" },
+      "description": "Bank-transfer proof submissions awaiting SuperAdmin approval."
+    }
+  }
+}

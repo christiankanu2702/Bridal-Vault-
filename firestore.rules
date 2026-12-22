@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() { return request.auth != null; }
+    function isSuperAdmin() { return isSignedIn() && request.auth.token.superAdmin == true; }
+    function membershipDoc(shopId) {
+      return get(/databases/$(database)/documents/shops/$(shopId)/memberships/$(request.auth.uid));
+    }
+    function isMember(shopId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/shops/$(shopId)/memberships/$(request.auth.uid)) &&
+        membershipDoc(shopId).data.status == 'active';
+    }
+    function roleOf(shopId) { return membershipDoc(shopId).data.role; }
+    function isOwner(shopId) { return isMember(shopId) && roleOf(shopId) == 'owner'; }
+    function isStaffOrOwner(shopId) { return isMember(shopId) && roleOf(shopId) in ['owner', 'staff']; }
+    function shopDoc(shopId) { return get(/databases/$(database)/documents/shops/$(shopId)); }
+    function isShopPubliclyActive(shopId) {
+      return shopDoc(shopId).data.status in ['active', 'trial'] &&
+        shopDoc(shopId).data.galleryPublished == true;
+    }
+
+    match /slugIndex/{slug} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /{path=**}/memberships/{uid} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /shops/{shopId} {
+      allow read: if (isSignedIn() && resource.data.ownerUid == request.auth.uid) ||
+        isMember(shopId) ||
+        isSuperAdmin() ||
+        (resource.data.status in ['active', 'trial'] && resource.data.galleryPublished == true);
+      allow create: if isSignedIn() &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.status == 'trial';
+      allow update: if isSuperAdmin() || (
+        isOwner(shopId) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.status == resource.data.status &&
+        request.resource.data.planTier == resource.data.planTier &&
+        request.resource.data.quotas == resource.data.quotas
+      );
+      allow delete: if isSuperAdmin();
+
+      match /memberships/{uid} {
+        allow read: if (isSignedIn() && uid == request.auth.uid) || isMember(shopId) || isSuperAdmin();
+        allow create: if isSuperAdmin() || (
+          isOwner(shopId) &&
+          request.resource.data.role in ['owner', 'staff', 'tailor', 'cleaner']
+        ) || (
+          isSignedIn() &&
+          uid == request.auth.uid &&
+          shopDoc(shopId).data.ownerUid == request.auth.uid &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.role == 'owner' &&
+          request.resource.data.status == 'active'
+        );
+        allow update: if isSuperAdmin() || (
+          isOwner(shopId) &&
+          request.resource.data.role in ['owner', 'staff', 'tailor', 'cleaner']
+        );
+        allow delete: if isSuperAdmin() || (isOwner(shopId) && uid != request.auth.uid);
+      }
+
+      match /slugHistory/{historyId} {
+        allow read: if true;
+        allow write: if isOwner(shopId) || isSuperAdmin();
+      }
+
+      match /items/{itemId} {
+        allow read: if isMember(shopId) || isSuperAdmin() ||
+          (isShopPubliclyActive(shopId) && resource.data.isPublic == true);
+        allow create, update: if isStaffOrOwner(shopId) || isSuperAdmin();
+        allow delete: if isOwner(shopId) || isSuperAdmin();
+      }
+
+      match /bundles/{bundleId} {
+        allow read: if isMember(shopId) || isSuperAdmin() ||
+          (isShopPubliclyActive(shopId) && resource.data.isPublic == true);
+        allow create, update: if isStaffOrOwner(shopId) || isSuperAdmin();
+        allow delete: if isOwner(shopId) || isSuperAdmin();
+      }
+
+      match /bookings/{bookingId} {
+        allow read, create, update: if isStaffOrOwner(shopId) || isSuperAdmin();
+        allow delete: if false;
+      }
+
+      match /customers/{customerId} {
+        allow read, create, update: if isStaffOrOwner(shopId) || isSuperAdmin();
+        allow delete: if isSuperAdmin();
+      }
+
+      match /alterations/{altId} {
+        allow read: if isStaffOrOwner(shopId) || isSuperAdmin() ||
+          (isMember(shopId) && roleOf(shopId) == 'tailor' && resource.data.assignedTailorUid == request.auth.uid);
+        allow create: if isStaffOrOwner(shopId) || isSuperAdmin();
+        allow update: if isStaffOrOwner(shopId) || isSuperAdmin() ||
+          (isMember(shopId) && roleOf(shopId) == 'tailor' && resource.data.assignedTailorUid == request.auth.uid);
+        allow delete: if isOwner(shopId) || isSuperAdmin();
+      }
+
+      match /ledgerEntries/{entryId} {
+        allow read: if isStaffOrOwner(shopId) || isSuperAdmin();
+        allow create: if (isStaffOrOwner(shopId) || isSuperAdmin()) &&
+          request.resource.data.shopId == shopId &&
+          request.resource.data.type in ['rental', 'deposit', 'refund', 'fee', 'forfeiture'] &&
+          request.resource.data.verificationStatus == 'pending_verification';
+        allow update: if isSuperAdmin();
+        allow delete: if false;
+      }
+
+      match /auditLogs/{logId} {
+        allow read: if isOwner(shopId) || isSuperAdmin();
+        allow create: if isMember(shopId) && request.resource.data.shopId == shopId;
+        allow update, delete: if false;
+      }
+
+      match /qrLabels/{labelId} {
+        allow read: if isMember(shopId) || isSuperAdmin();
+        allow write: if isStaffOrOwner(shopId) || isSuperAdmin();
+      }
+
+      match /billingSubmissions/{subId} {
+        allow read: if isOwner(shopId) || isSuperAdmin();
+        allow create: if isOwner(shopId) &&
+          request.resource.data.status == 'pending_verification';
+        allow update: if isSuperAdmin();
+        allow delete: if false;
+      }
+    }
+  }
+}
