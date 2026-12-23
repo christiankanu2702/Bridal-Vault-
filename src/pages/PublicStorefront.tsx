@@ -306,8 +306,11 @@ export function PublicStorefront({ slug, onNavigate }: PublicStorefrontProps) {
                   ))}
                 </select>
                 <div>
-                  <label className="block text-[#6E6357] mb-1">Optional transfer proof (JPEG/PNG/WebP &lt;5MB)</label>
-                  <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => setProofFile(e.target.files?.[0] || null)} className="w-full text-[11px]" />
+                  <label className="block text-[#6E6357] mb-1">Optional transfer proof (PDF/JPEG/PNG/WebP &lt;5MB)</label>
+                  <input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={(e) => setProofFile(e.target.files?.[0] || null)} className="w-full text-[11px]" />
+                  <p className="mt-1 text-[10px] text-[#6E6357]">
+                    For privacy, share your full transfer receipt directly via WhatsApp with your booking code once submitted; boutique staff will file it privately.
+                  </p>
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer text-[#3E362E]">
                   <input type="checkbox" checked={humanCheck} onChange={(e) => setHumanCheck(e.target.checked)} className="accent-[#211D19]" />

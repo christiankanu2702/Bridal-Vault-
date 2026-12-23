@@ -75,8 +75,15 @@ export async function createLedgerEntry(params: {
   actorRole: Role;
   ownerOverride?: boolean;
   overrideReason?: string;
+  driveProof?: {
+    fileId: string;
+    webViewLink: string;
+    mimeType: string;
+    fileName: string;
+    sharedWithEmail?: string;
+  };
 }): Promise<LedgerEntry> {
-  const { shopId, bookingId, type, amountMinor, currency, method, reference, existingEntries, actorUid, actorRole, ownerOverride, overrideReason } = params;
+  const { shopId, bookingId, type, amountMinor, currency, method, reference, existingEntries, actorUid, actorRole, ownerOverride, overrideReason, driveProof } = params;
 
   if (!Number.isInteger(amountMinor) || amountMinor <= 0) {
     throw new Error('Amount must be a positive value.');
@@ -105,6 +112,16 @@ export async function createLedgerEntry(params: {
     currency,
     method: method.trim(),
     reference: reference?.trim() || '',
+    ...(driveProof
+      ? {
+          proofPath: `drive:${driveProof.fileId}`,
+          proofDriveFileId: driveProof.fileId,
+          proofDriveUrl: driveProof.webViewLink,
+          proofMimeType: driveProof.mimeType,
+          proofFileName: driveProof.fileName,
+          ...(driveProof.sharedWithEmail ? { proofSharedWithEmail: driveProof.sharedWithEmail } : {}),
+        }
+      : {}),
     verificationStatus: 'pending_verification',
     ...(ownerOverride && overrideReason ? { overrideReason: overrideReason.trim() } : {}),
     createdAt: nowIso,

@@ -515,7 +515,7 @@ export function InventoryView({ shop, actorUid, role, items, bundles, onRefresh 
           <div>
             <h2 className="text-lg font-semibold text-[#211D19]">Fast intake &amp; multi-photo upload</h2>
             <p className="text-xs text-[#6E6357] mt-1">
-              SKU is generated deterministically from category, title, size, and catalog sequence. Photos are compressed client-side before upload to Cloud Storage.
+              SKU is generated deterministically from category, title, size, and catalog sequence. Photos are compressed automatically in the browser before upload to Cloudinary.
             </p>
           </div>
 

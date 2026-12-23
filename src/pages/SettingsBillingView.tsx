@@ -1,11 +1,20 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { Download, ExternalLink, Upload } from 'lucide-react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Download, ExternalLink, FileText, Upload } from 'lucide-react';
 import { QrCodeDisplay } from '../components/QrCodeDisplay';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { GoogleWorkspacePanel } from '../components/GoogleWorkspacePanel';
 import { submitBillingProof, updateShopSettings, upsertMembership } from '../services/shopService';
-import { compressImageFile } from '../lib/image';
+import { uploadPrivateProofToDrive, WorkspaceAuthError } from '../services/googleWorkspaceService';
+import {
+  connectGoogleWorkspace,
+  isWorkspaceConnected,
+  subscribeWorkspaceAuth,
+} from '../lib/googleWorkspaceAuth';
+import { SUPERADMIN_REVIEW_EMAIL } from '../lib/appConfig';
+import { preparePaymentProofFile, type PreparedProofFile } from '../lib/image';
 import { IS_DEMO_SEED_ENABLED, seedIsolatedDemoRecords } from '../lib/demoSeed';
-import { csvEscape, formatBytes, formatMoney, humanizeLabel, majorToMinor, triggerFileDownload } from '../lib/format';
+import { csvEscape, formatBytes, formatMoney, humanizeLabel, majorToMinor, safeExternalUrl, triggerFileDownload } from '../lib/format';
 import {
   PLAN_CATALOG,
   isShopReadyToPublish,
@@ -64,6 +73,11 @@ export function SettingsBillingView({
   const [billAmount, setBillAmount] = useState('79.00');
   const [billRef, setBillRef] = useState('');
   const [billFile, setBillFile] = useState<File | null>(null);
+  const [preparedBillProof, setPreparedBillProof] = useState<{
+    prepared: PreparedProofFile;
+    minor: number;
+  } | null>(null);
+  const [wsConnected, setWsConnected] = useState(() => isWorkspaceConnected());
 
   // Staff member invite
   const [memberUid, setMemberUid] = useState('');
@@ -74,6 +88,11 @@ export function SettingsBillingView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    setWsConnected(isWorkspaceConnected());
+    return subscribeWorkspaceAuth(setWsConnected);
+  }, []);
 
   const isOwner = role === 'owner';
   const readiness = isShopReadyToPublish({
@@ -129,7 +148,7 @@ export function SettingsBillingView({
     setError('');
     setNotice('');
     if (!billFile) {
-      setError('Attach a bank-transfer proof image (JPEG, PNG, or WebP under 5 MB).');
+      setError('Attach a bank-transfer proof (PDF, JPEG, PNG, or WebP under 5 MB).');
       return;
     }
     const minor = majorToMinor(billAmount);
@@ -137,9 +156,48 @@ export function SettingsBillingView({
       setError('Enter a valid transfer amount.');
       return;
     }
+    if (!wsConnected) {
+      setError('Connect Google Workspace first to upload your payment proof privately to Google Drive.');
+      return;
+    }
     setBusy(true);
     try {
-      const compressed = await compressImageFile(billFile, 1400, 0.82);
+      const prepared = await preparePaymentProofFile(billFile, 1400, 0.82);
+      setPreparedBillProof({ prepared, minor });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to prepare billing proof file.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function executeConfirmedBillingUpload() {
+    if (!preparedBillProof) return;
+    const { prepared, minor } = preparedBillProof;
+    setPreparedBillProof(null);
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const driveRes = await uploadPrivateProofToDrive({
+        shopName: shop.name,
+        folderKind: 'billing_proofs',
+        fileName: `${Date.now()}_${billRef.trim().replace(/[^a-zA-Z0-9._-]+/g, '_') || 'billing'}_${prepared.fileName}`,
+        blob: prepared.blob,
+        mimeType: prepared.mimeType,
+        cachedFolderId: shop.driveBillingFolderId,
+        shareWithEmail: SUPERADMIN_REVIEW_EMAIL || undefined,
+      });
+
+      if (driveRes.folderId !== shop.driveBillingFolderId) {
+        await updateShopSettings({
+          shop,
+          actorUid,
+          actorRole: role,
+          updates: { driveBillingFolderId: driveRes.folderId },
+        }).catch(() => undefined);
+      }
+
       await submitBillingProof({
         shopId: shop.id,
         actorUid,
@@ -147,15 +205,26 @@ export function SettingsBillingView({
         amountMinor: minor,
         currency: shop.currency,
         reference: billRef,
-        proofBlob: compressed.blob,
-        mimeType: compressed.mimeType,
+        driveProof: {
+          fileId: driveRes.fileId,
+          webViewLink: driveRes.webViewLink,
+          mimeType: prepared.mimeType,
+          fileName: prepared.fileName,
+          sharedWithEmail: driveRes.sharedWithEmail,
+        },
       });
       setBillRef('');
       setBillFile(null);
-      setNotice('Billing proof uploaded to private Storage. Status is pending_verification until SuperAdmin review.');
+      setNotice(
+        driveRes.shareWarning ||
+          `Billing proof (${prepared.isPdf ? 'PDF' : 'compressed image'}) saved privately to Google Drive${
+            driveRes.sharedWithEmail ? ` and shared view-only with ${driveRes.sharedWithEmail}` : ''
+          }. Status is pending verification.`
+      );
       await onRefresh();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to upload billing proof.');
+      if (err instanceof WorkspaceAuthError) setWsConnected(false);
+      setError(err instanceof Error ? err.message : 'Unable to upload billing proof to Google Drive.');
     } finally {
       setBusy(false);
     }
@@ -381,6 +450,32 @@ export function SettingsBillingView({
             {isOwner && (
               <form onSubmit={(e) => void handleUploadBillingProof(e)} className="border-t border-[#DED4C5] pt-4 space-y-3">
                 <h3 className="text-sm font-semibold text-[#211D19]">Submit bank-transfer proof</h3>
+                <p className="text-[11px] text-[#6E6357] leading-relaxed">
+                  Accepts <strong>PDF, JPEG, PNG, or WebP</strong> (5 MB max). Images are compressed automatically and saved privately in your Google Drive
+                  {SUPERADMIN_REVIEW_EMAIL ? (
+                    <>
+                      —shared view-only with <span className="font-mono">{SUPERADMIN_REVIEW_EMAIL}</span>.
+                    </>
+                  ) : (
+                    '. Set VITE_SUPERADMIN_REVIEW_EMAIL in your hosting environment to auto-share with your reviewer.'
+                  )}
+                </p>
+                {!wsConnected && (
+                  <div className="p-3 border border-[#DED4C5] bg-[#FAF7F2] space-y-2">
+                    <p className="text-[11px] text-[#3E362E]">Connect Google first to store billing proofs privately in Drive.</p>
+                    <GoogleSignInButton
+                      label="Connect Google"
+                      disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        setError('');
+                        void connectGoogleWorkspace()
+                          .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unable to connect Google.'))
+                          .finally(() => setBusy(false));
+                      }}
+                    />
+                  </div>
+                )}
                 <select value={planRequested} onChange={(e) => setPlanRequested(e.target.value as PlanTier)} className="w-full px-3 py-2 text-xs border border-[#DED4C5] bg-[#FFFFFF]">
                   {Object.entries(PLAN_CATALOG).map(([key, p]) => (
                     <option key={key} value={key}>
@@ -392,12 +487,17 @@ export function SettingsBillingView({
                   <input required value={billAmount} onChange={(e) => setBillAmount(e.target.value)} placeholder="Amount" className="px-3 py-2 text-xs font-mono border border-[#DED4C5]" />
                   <input required value={billRef} onChange={(e) => setBillRef(e.target.value)} placeholder="Transfer ref" className="px-3 py-2 text-xs font-mono border border-[#DED4C5]" />
                 </div>
-                <label className="inline-flex items-center gap-2 px-3 py-2 text-xs border border-[#DED4C5] bg-[#FAF7F2] cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  {billFile ? billFile.name : 'Upload proof image'}
-                  <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e: ChangeEvent<HTMLInputElement>) => setBillFile(e.target.files?.[0] || null)} />
+                <label className="inline-flex items-center gap-2 px-3 py-2 text-xs border border-[#DED4C5] bg-[#FAF7F2] cursor-pointer max-w-full">
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{billFile ? billFile.name : 'Upload proof (PDF or image)'}</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => setBillFile(e.target.files?.[0] || null)}
+                  />
                 </label>
-                <button type="submit" disabled={busy} className="w-full py-2.5 text-xs font-medium bg-[#211D19] text-[#FAF7F2] cursor-pointer disabled:opacity-50">
+                <button type="submit" disabled={busy || !wsConnected} className="w-full py-2.5 text-xs font-medium bg-[#211D19] text-[#FAF7F2] cursor-pointer disabled:opacity-50">
                   Submit proof for verification
                 </button>
                 <p className="text-[11px] text-[#6E6357]">
@@ -421,23 +521,65 @@ export function SettingsBillingView({
                     <th className="py-2 px-4">Plan</th>
                     <th className="py-2 px-4">Amount</th>
                     <th className="py-2 px-4">Reference</th>
+                    <th className="py-2 px-4">Receipt</th>
                     <th className="py-2 px-4">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E8DFD2]">
-                  {billingSubmissions.map((sub) => (
+                  {billingSubmissions.map((sub) => {
+                    const safeProofUrl = safeExternalUrl(sub.proofDriveUrl);
+                    return (
                     <tr key={sub.id}>
                       <td className="py-2.5 px-4 font-mono">{sub.createdAt.slice(0, 10)}</td>
                       <td className="py-2.5 px-4">{PLAN_CATALOG[sub.planTierRequested]?.name || sub.planTierRequested}</td>
                       <td className="py-2.5 px-4 font-mono tabular-nums">{formatMoney(sub.amountMinor, sub.currency)}</td>
                       <td className="py-2.5 px-4 font-mono">{sub.reference}</td>
+                      <td className="py-2.5 px-4 whitespace-nowrap">
+                        {safeProofUrl ? (
+                          <a
+                            href={safeProofUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#8C6D38] hover:underline underline-offset-4"
+                          >
+                            {sub.proofMimeType === 'application/pdf' ? (
+                              <>
+                                <FileText className="w-3.5 h-3.5" />
+                                Open PDF
+                              </>
+                            ) : (
+                              <>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                View receipt
+                              </>
+                            )}
+                          </a>
+                        ) : (
+                          <span className="text-[#6E6357]">—</span>
+                        )}
+                      </td>
                       <td className="py-2.5 px-4">{humanizeLabel(sub.status)}</td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             )}
           </div>
+          <ConfirmDialog
+            open={Boolean(preparedBillProof)}
+            title="Upload billing proof to Google Drive?"
+            description={
+              preparedBillProof
+                ? `Uploads "${preparedBillProof.prepared.fileName}" (${preparedBillProof.prepared.isPdf ? 'PDF' : 'compressed image'}, ${formatBytes(preparedBillProof.prepared.sizeBytes)}) into your private "BridalVault — ${shop.name} / Billing Proofs" folder${
+                    SUPERADMIN_REVIEW_EMAIL ? ` and shares view-only access with ${SUPERADMIN_REVIEW_EMAIL}` : ''
+                  }.`
+                : ''
+            }
+            confirmLabel="Confirm & upload"
+            onConfirm={() => void executeConfirmedBillingUpload()}
+            onCancel={() => setPreparedBillProof(null)}
+          />
         </div>
       )}
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Shield } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileText, Shield } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { useAuth } from '../hooks/useAuth';
 import {
@@ -8,7 +8,7 @@ import {
   superAdminReviewBilling,
   superAdminUpdateShop,
 } from '../services/shopService';
-import { formatBytes, formatMoney, humanizeLabel } from '../lib/format';
+import { formatBytes, formatMoney, humanizeLabel, safeExternalUrl } from '../lib/format';
 import { PLAN_CATALOG, type BillingSubmission, type PlanTier, type Shop, type ShopStatus } from '../types/contracts';
 
 interface SuperAdminViewProps {
@@ -156,11 +156,35 @@ export function SuperAdminView({ onNavigate }: SuperAdminViewProps) {
                   {subs.length > 0 && (
                     <div className="border-t border-[#E8DFD2] pt-3 space-y-2">
                       <p className="text-xs font-medium text-[#3E362E]">Billing proof submissions</p>
-                      {subs.map((sub) => (
+                      {subs.map((sub) => {
+                        const safeProofUrl = safeExternalUrl(sub.proofDriveUrl);
+                        return (
                         <div key={sub.id} className="flex flex-wrap items-center justify-between gap-3 text-xs bg-[#FAF7F2] p-3 border border-[#E8DFD2]">
-                          <span>
-                            <strong>{PLAN_CATALOG[sub.planTierRequested]?.name}</strong> ·{' '}
-                            <span className="font-mono tabular-nums">{formatMoney(sub.amountMinor, sub.currency)}</span> · Ref: <span className="font-mono">{sub.reference}</span> · {humanizeLabel(sub.status)}
+                          <span className="flex flex-wrap items-center gap-2">
+                            <span>
+                              <strong>{PLAN_CATALOG[sub.planTierRequested]?.name}</strong> ·{' '}
+                              <span className="font-mono tabular-nums">{formatMoney(sub.amountMinor, sub.currency)}</span> · Ref: <span className="font-mono">{sub.reference}</span> · {humanizeLabel(sub.status)}
+                            </span>
+                            {safeProofUrl && (
+                              <a
+                                href={safeProofUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#8C6D38] hover:underline underline-offset-4"
+                              >
+                                {sub.proofMimeType === 'application/pdf' ? (
+                                  <>
+                                    <FileText className="w-3.5 h-3.5" />
+                                    Open PDF
+                                  </>
+                                ) : (
+                                  <>
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                    View receipt
+                                  </>
+                                )}
+                              </a>
+                            )}
                           </span>
                           {sub.status === 'pending_verification' && (
                             <div className="flex gap-2">
@@ -195,7 +219,8 @@ export function SuperAdminView({ onNavigate }: SuperAdminViewProps) {
                             </div>
                           )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

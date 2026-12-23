@@ -1,11 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { RefreshCw, ShieldAlert } from 'lucide-react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { ExternalLink, FileText, RefreshCw, ShieldAlert, Upload } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { computeDepositBalance, createLedgerEntry } from '../services/ledgerService';
-import { syncBoutiqueToSheet } from '../services/googleWorkspaceService';
-import { isWorkspaceConnected, subscribeWorkspaceAuth } from '../lib/googleWorkspaceAuth';
+import {
+  syncBoutiqueToSheet,
+  uploadPrivateProofToDrive,
+  WorkspaceAuthError,
+} from '../services/googleWorkspaceService';
+import {
+  connectGoogleWorkspace,
+  isWorkspaceConnected,
+  subscribeWorkspaceAuth,
+} from '../lib/googleWorkspaceAuth';
+import { preparePaymentProofFile, type PreparedProofFile } from '../lib/image';
 import { updateShopSettings } from '../services/shopService';
-import { formatMoney, humanizeLabel, majorToMinor } from '../lib/format';
+import { formatBytes, formatMoney, humanizeLabel, majorToMinor, safeExternalUrl } from '../lib/format';
 import type { Booking, CatalogItem, LedgerEntry, LedgerType, Role, Shop } from '../types/contracts';
 
 interface LedgerViewProps {
@@ -31,6 +41,11 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
   const [notice, setNotice] = useState('');
   const [sheetConfirmOpen, setSheetConfirmOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(() => isWorkspaceConnected());
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [pendingReceiptSubmit, setPendingReceiptSubmit] = useState<{
+    prepared: PreparedProofFile;
+    minor: number;
+  } | null>(null);
 
   useEffect(() => {
     setWsConnected(isWorkspaceConnected());
@@ -40,6 +55,91 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
   const canWrite = role === 'owner' || role === 'staff';
   const totalSummary = computeDepositBalance(ledgerEntries);
   const selectedBalance = bookingId ? computeDepositBalance(ledgerEntries, bookingId) : null;
+
+  async function commitLedgerEntry(minor: number, prepared?: PreparedProofFile) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      let driveProof:
+        | {
+            fileId: string;
+            webViewLink: string;
+            mimeType: string;
+            fileName: string;
+            sharedWithEmail?: string;
+          }
+        | undefined;
+      let shareWarning: string | undefined;
+
+      if (prepared) {
+        const bk = bookings.find((b) => b.id === bookingId);
+        const targetEmail = role === 'owner' ? undefined : shop.workspaceEmail?.trim() || undefined;
+        const driveRes = await uploadPrivateProofToDrive({
+          shopName: shop.name,
+          folderKind: 'payment_receipts',
+          fileName: `${bk?.bookingCode || bookingId}_${Date.now()}_${prepared.fileName}`,
+          blob: prepared.blob,
+          mimeType: prepared.mimeType,
+          cachedFolderId: role === 'owner' ? shop.driveProofFolderId : undefined,
+          shareWithEmail: targetEmail,
+        });
+
+        if (role === 'owner' && driveRes.folderId !== shop.driveProofFolderId) {
+          await updateShopSettings({
+            shop,
+            actorUid,
+            actorRole: role,
+            updates: { driveProofFolderId: driveRes.folderId },
+          }).catch(() => undefined);
+        }
+
+        driveProof = {
+          fileId: driveRes.fileId,
+          webViewLink: driveRes.webViewLink,
+          mimeType: prepared.mimeType,
+          fileName: prepared.fileName,
+          sharedWithEmail: driveRes.sharedWithEmail,
+        };
+        shareWarning = driveRes.shareWarning;
+      }
+
+      await createLedgerEntry({
+        shopId: shop.id,
+        bookingId,
+        type,
+        amountMinor: minor,
+        currency: shop.currency,
+        method,
+        reference,
+        existingEntries: ledgerEntries,
+        actorUid,
+        actorRole: role,
+        ownerOverride,
+        overrideReason,
+        driveProof,
+      });
+      setAmount('');
+      setReference('');
+      setReceiptFile(null);
+      setOwnerOverride(false);
+      setOverrideReason('');
+      setNotice(
+        shareWarning ||
+          (driveProof
+            ? `Posted ledger entry with private Google Drive receipt${
+                driveProof.sharedWithEmail ? ` (shared view-only with ${driveProof.sharedWithEmail})` : ''
+              }.`
+            : 'Posted ledger entry in pending_verification state. Only platform verification marks entries verified.')
+      );
+      await onRefresh();
+    } catch (err: unknown) {
+      if (err instanceof WorkspaceAuthError) setWsConnected(false);
+      setError(err instanceof Error ? err.message : 'Unable to post ledger entry.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handlePostEntry(e: FormEvent) {
     e.preventDefault();
@@ -55,33 +155,24 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
       return;
     }
 
-    setBusy(true);
-    try {
-      await createLedgerEntry({
-        shopId: shop.id,
-        bookingId,
-        type,
-        amountMinor: minor,
-        currency: shop.currency,
-        method,
-        reference,
-        existingEntries: ledgerEntries,
-        actorUid,
-        actorRole: role,
-        ownerOverride,
-        overrideReason,
-      });
-      setAmount('');
-      setReference('');
-      setOwnerOverride(false);
-      setOverrideReason('');
-      setNotice('Posted ledger entry in pending_verification state. Only platform verification marks entries verified.');
-      await onRefresh();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to post ledger entry.');
-    } finally {
-      setBusy(false);
+    if (receiptFile) {
+      if (!wsConnected) {
+        setError('Connect Google Workspace to upload the receipt to Drive, or remove the file to post the entry now and attach later.');
+        return;
+      }
+      setBusy(true);
+      try {
+        const prepared = await preparePaymentProofFile(receiptFile, 1400, 0.82);
+        setPendingReceiptSubmit({ prepared, minor });
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to prepare receipt file.');
+      } finally {
+        setBusy(false);
+      }
+      return;
     }
+
+    await commitLedgerEntry(minor);
   }
 
   return (
@@ -244,6 +335,58 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
               />
             </div>
 
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-[#3E362E]">
+                Payment receipt (optional · PDF or image)
+              </label>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-2 px-3 py-2 text-xs border border-[#DED4C5] bg-[#FAF7F2] cursor-pointer max-w-full">
+                  <Upload className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{receiptFile ? receiptFile.name : 'Attach PDF or image'}</span>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => setReceiptFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+                {receiptFile && (
+                  <button
+                    type="button"
+                    onClick={() => setReceiptFile(null)}
+                    className="text-[11px] text-[#6E6357] hover:text-[#8F2D24] cursor-pointer shrink-0"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              {receiptFile && !wsConnected && (
+                <div className="p-2.5 border border-[#DED4C5] bg-[#FAF7F2] space-y-2">
+                  <p className="text-[11px] text-[#3E362E]">
+                    Connect Google to save this receipt privately in Drive{role !== 'owner' && shop.workspaceEmail ? ` and share with ${shop.workspaceEmail}` : ''}. Or click Clear to record the entry now and keep the receipt in WhatsApp.
+                  </p>
+                  <GoogleSignInButton
+                    label="Connect Google"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      setError('');
+                      void connectGoogleWorkspace()
+                        .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unable to connect Google.'))
+                        .finally(() => setBusy(false));
+                    }}
+                  />
+                </div>
+              )}
+              {!receiptFile && role !== 'owner' && (
+                <p className="text-[11px] text-[#6E6357]">
+                  {shop.workspaceEmail
+                    ? `Uploaded receipts stay private and share view-only with ${shop.workspaceEmail}.`
+                    : 'No shop Workspace email configured yet—owner can set one under Settings → Google Workspace.'}
+                </p>
+              )}
+            </div>
+
             {role === 'owner' && (type === 'refund' || type === 'forfeiture') && (
               <div className="p-3 border border-[#8C6D38]/40 bg-[#FBF6EC] space-y-2 text-xs">
                 <label className="inline-flex items-center gap-2 font-medium text-[#211D19] cursor-pointer">
@@ -300,12 +443,14 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
                   <th className="py-2.5 px-4 font-medium">Type</th>
                   <th className="py-2.5 px-4 font-medium text-right">Amount</th>
                   <th className="py-2.5 px-4 font-medium">Method / Ref</th>
+                  <th className="py-2.5 px-4 font-medium">Receipt</th>
                   <th className="py-2.5 px-4 font-medium">Verification</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E8DFD2]">
                 {ledgerEntries.map((entry) => {
                   const bk = bookings.find((b) => b.id === entry.bookingId);
+                  const safeProofUrl = safeExternalUrl(entry.proofDriveUrl);
                   return (
                     <tr key={entry.id} className="hover:bg-[#FAF7F2]">
                       <td className="py-3 px-4 font-mono text-[11px] text-[#6E6357] whitespace-nowrap">
@@ -326,6 +471,30 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
                         ) : null}
                       </td>
                       <td className="py-3 px-4 text-xs whitespace-nowrap">
+                        {safeProofUrl ? (
+                          <a
+                            href={safeProofUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#8C6D38] hover:underline underline-offset-4"
+                          >
+                            {entry.proofMimeType === 'application/pdf' ? (
+                              <>
+                                <FileText className="w-3.5 h-3.5" />
+                                Open PDF
+                              </>
+                            ) : (
+                              <>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                                View
+                              </>
+                            )}
+                          </a>
+                        ) : (
+                          <span className="text-[#6E6357]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs whitespace-nowrap">
                         {humanizeLabel(entry.verificationStatus)}
                       </td>
                     </tr>
@@ -336,6 +505,28 @@ export function LedgerView({ shop, actorUid, role, items = [], bookings, ledgerE
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={Boolean(pendingReceiptSubmit)}
+        title="Upload receipt to Google Drive & post entry?"
+        description={
+          pendingReceiptSubmit
+            ? `Uploads "${pendingReceiptSubmit.prepared.fileName}" (${pendingReceiptSubmit.prepared.isPdf ? 'PDF' : 'compressed image'}, ${formatBytes(pendingReceiptSubmit.prepared.sizeBytes)}) privately to your Google Drive${
+                role !== 'owner' && shop.workspaceEmail
+                  ? ` and shares view-only access solely with ${shop.workspaceEmail}`
+                  : ''
+              }, then records the ledger entry as pending verification.`
+            : ''
+        }
+        confirmLabel="Confirm & upload"
+        onConfirm={() => {
+          if (!pendingReceiptSubmit) return;
+          const { minor, prepared } = pendingReceiptSubmit;
+          setPendingReceiptSubmit(null);
+          void commitLedgerEntry(minor, prepared);
+        }}
+        onCancel={() => setPendingReceiptSubmit(null)}
+      />
     </div>
   );
 }

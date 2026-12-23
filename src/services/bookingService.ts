@@ -9,8 +9,8 @@ import {
   runTransaction,
   updateDoc,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { uploadImageToCloudinary } from './cloudinaryService';
 import { addDaysIso, rangesOverlap } from '../lib/format';
 import type {
   Booking,
@@ -305,11 +305,14 @@ export async function uploadInspectionPhotoAndSave(params: {
   let photoUrl: string | undefined;
 
   if (photoBlob && mimeType) {
-    const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
-    const path = `shops/${shopId}/inspections/${booking.id}_${record.phase}_${record.slot}_${Date.now()}.${ext}`;
-    const storageRef = ref(storage, path);
-    await uploadBytes(storageRef, photoBlob, { contentType: mimeType });
-    photoUrl = await getDownloadURL(storageRef);
+    const safeShopId = shopId.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const uploaded = await uploadImageToCloudinary({
+      blob: photoBlob,
+      mimeType,
+      folder: `bridalvault/shops/${safeShopId}/inspections`,
+      fileName: `${booking.id}_${record.phase}_${record.slot}_${Date.now()}`,
+    });
+    photoUrl = uploaded.secureUrl;
   }
 
   const saved: InspectionRecord = {

@@ -30,17 +30,29 @@ export async function compressImageFile(
   ctx.drawImage(bitmap, 0, 0, width, height);
   bitmap.close();
 
-  const mimeType: 'image/webp' | 'image/jpeg' = 'image/jpeg';
-  const blob = await new Promise<Blob>((resolve, reject) => {
+  let mimeType: 'image/webp' | 'image/jpeg' = 'image/webp';
+  let blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Image compression failed.'))),
-      mimeType,
+      'image/webp',
       quality
     );
   });
 
+  // Some browsers fall back to PNG when WebP encoding isn't supported; fall back cleanly to JPEG
+  if (blob.type !== 'image/webp') {
+    mimeType = 'image/jpeg';
+    blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Image compression failed.'))),
+        'image/jpeg',
+        quality
+      );
+    });
+  }
+
   if (blob.size >= 5 * 1024 * 1024) {
-    throw new Error('Compressed image still exceeds the 5 MB Storage limit.');
+    throw new Error('Compressed image still exceeds the 5 MB limit.');
   }
 
   const base64 = await new Promise<string>((resolve, reject) => {
@@ -57,5 +69,54 @@ export async function compressImageFile(
     width,
     height,
     sizeBytes: blob.size,
+  };
+}
+
+export interface PreparedProofFile {
+  blob: Blob;
+  mimeType: 'application/pdf' | 'image/webp' | 'image/jpeg';
+  fileName: string;
+  sizeBytes: number;
+  isPdf: boolean;
+}
+
+const MAX_PROOF_BYTES = 5 * 1024 * 1024;
+
+export async function preparePaymentProofFile(
+  file: File,
+  maxDimension = 1400,
+  quality = 0.82
+): Promise<PreparedProofFile> {
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 64) || 'receipt';
+
+  if (isPdf) {
+    if (file.size === 0) {
+      throw new Error('The selected PDF file appears to be empty.');
+    }
+    if (file.size > MAX_PROOF_BYTES) {
+      throw new Error('PDF payment proof must be 5 MB or smaller.');
+    }
+    return {
+      blob: file,
+      mimeType: 'application/pdf',
+      fileName: `${baseName}.pdf`,
+      sizeBytes: file.size,
+      isPdf: true,
+    };
+  }
+
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Upload a PDF, JPEG, PNG, or WebP payment proof (5 MB max).');
+  }
+
+  const compressed = await compressImageFile(file, maxDimension, quality);
+  const ext = compressed.mimeType === 'image/webp' ? 'webp' : 'jpg';
+  return {
+    blob: compressed.blob,
+    mimeType: compressed.mimeType,
+    fileName: `${baseName}.${ext}`,
+    sizeBytes: compressed.sizeBytes,
+    isPdf: false,
   };
 }

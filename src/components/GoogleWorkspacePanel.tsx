@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Calendar, Check, ExternalLink, Mail, RefreshCw, Sheet } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Calendar, Check, ExternalLink, HardDrive, Mail, RefreshCw, Sheet } from 'lucide-react';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
@@ -41,12 +41,47 @@ export function GoogleWorkspacePanel({
   const [notice, setNotice] = useState('');
   const [confirmSyncOpen, setConfirmSyncOpen] = useState(false);
   const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
+  const [workspaceEmail, setWorkspaceEmail] = useState(shop.workspaceEmail || '');
 
   const isOwner = role === 'owner';
 
   useEffect(() => {
+    setWorkspaceEmail(shop.workspaceEmail || '');
+  }, [shop.workspaceEmail]);
+
+  useEffect(() => {
     return subscribeWorkspaceAuth(setConnected);
   }, []);
+
+  async function handleSaveWorkspaceEmail(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    const cleaned = workspaceEmail.trim().toLowerCase();
+    if (cleaned && !cleaned.includes('@')) {
+      setError('Enter a valid boutique Google/Gmail address (or leave blank).');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateShopSettings({
+        shop,
+        actorUid,
+        actorRole: role,
+        updates: { workspaceEmail: cleaned },
+      });
+      setNotice(
+        cleaned
+          ? `Dedicated boutique Workspace email saved (${cleaned}). Staff payment receipts uploaded to Drive will share privately with this address.`
+          : 'Cleared dedicated boutique Workspace email.'
+      );
+      await onRefresh();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to save Workspace email.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleConnect() {
     setError('');
@@ -142,7 +177,7 @@ export function GoogleWorkspacePanel({
   }
 
   const sheetUrl = shop.googleSheetId
-    ? `https://docs.google.com/spreadsheets/d/${shop.googleSheetId}/edit`
+    ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(shop.googleSheetId)}/edit`
     : null;
 
   return (
@@ -183,7 +218,7 @@ export function GoogleWorkspacePanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-[#E8DFD2]">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-[#E8DFD2]">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-sm font-medium text-[#211D19]">
               <Mail className="w-4 h-4 text-[#8C6D38]" />
@@ -211,8 +246,51 @@ export function GoogleWorkspacePanel({
               Keep one app-created workbook with <strong>Inventory</strong>, <strong>Bookings</strong>, and <strong>Ledger</strong> tabs populated strictly from persisted Firestore records.
             </p>
           </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-medium text-[#211D19]">
+              <HardDrive className="w-4 h-4 text-[#8C6D38]" />
+              Google Drive (private)
+            </div>
+            <p className="text-xs text-[#6E6357] leading-relaxed">
+              Store billing proofs and payment receipts (images &amp; PDFs) privately—shared only with the designated review account, never publicly.
+            </p>
+          </div>
         </div>
       </div>
+
+      {/* Dedicated Boutique Workspace Email */}
+      <form
+        onSubmit={(e) => void handleSaveWorkspaceEmail(e)}
+        className="border border-[#DED4C5] bg-[#FFFFFF] p-6 space-y-3"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="max-w-xl">
+            <h3 className="text-base font-semibold text-[#211D19]">Dedicated boutique Workspace email</h3>
+            <p className="mt-1 text-xs text-[#6E6357] leading-relaxed">
+              Use a dedicated shop Gmail (for example <span className="font-mono">yourboutique.ops@gmail.com</span>) so business receipts stay separate from personal email. When staff upload payment proofs (image or PDF) from their own device, BridalVault automatically shares view-only access solely with this address—no shared password needed.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+          <input
+            type="email"
+            disabled={!isOwner || busy}
+            value={workspaceEmail}
+            onChange={(e) => setWorkspaceEmail(e.target.value)}
+            placeholder="boutique.ops@gmail.com"
+            className="flex-1 max-w-md px-3 py-2 text-sm border border-[#DED4C5] bg-[#FFFFFF] disabled:bg-[#FAF7F2]"
+          />
+          {isOwner && (
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 text-xs font-medium bg-[#211D19] text-[#FAF7F2] hover:bg-[#3E362E] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              Save Workspace email
+            </button>
+          )}
+        </div>
+      </form>
 
       {/* Google Sheets Workbook Management */}
       <div className="border border-[#DED4C5] bg-[#FFFFFF] p-6 space-y-4">

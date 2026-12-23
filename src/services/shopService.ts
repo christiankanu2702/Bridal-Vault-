@@ -13,8 +13,8 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { uploadImageToCloudinary } from './cloudinaryService';
 import {
   PLAN_CATALOG,
   type AuditLog,
@@ -408,6 +408,9 @@ export async function updateShopSettings(params: {
       | 'googleSheetId'
       | 'googleSheetTitle'
       | 'googleSheetLastSyncedAt'
+      | 'workspaceEmail'
+      | 'driveProofFolderId'
+      | 'driveBillingFolderId'
     >
   >;
 }): Promise<void> {
@@ -517,16 +520,27 @@ export async function submitBillingProof(params: {
   amountMinor: number;
   currency: string;
   reference: string;
-  proofBlob: Blob;
-  mimeType: string;
+  proofBlob?: Blob;
+  mimeType?: string;
+  driveProof?: {
+    fileId: string;
+    webViewLink: string;
+    mimeType: string;
+    fileName: string;
+    sharedWithEmail?: string;
+  };
 }): Promise<BillingSubmission> {
-  const { shopId, actorUid, planTierRequested, amountMinor, currency, reference, proofBlob, mimeType } = params;
-  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
-  const proofPath = `shops/${shopId}/billingProofs/${Date.now()}_${actorUid.slice(0, 8)}.${ext}`;
+  const { shopId, actorUid, planTierRequested, amountMinor, currency, reference, proofBlob, mimeType, driveProof } = params;
 
   try {
-    const storageRef = ref(storage, proofPath);
-    await uploadBytes(storageRef, proofBlob, { contentType: mimeType });
+    let proofPath = '';
+    if (driveProof) {
+      proofPath = `drive:${driveProof.fileId}`;
+    } else if (proofBlob && mimeType) {
+      throw new Error('Connect Google Workspace to submit billing proofs privately to Google Drive.');
+    } else {
+      throw new Error('Attach a payment proof file before submitting.');
+    }
 
     const createdAt = new Date().toISOString();
     const record: Omit<BillingSubmission, 'id'> = {
@@ -535,6 +549,15 @@ export async function submitBillingProof(params: {
       currency,
       reference: reference.trim(),
       proofPath,
+      ...(driveProof
+        ? {
+            proofDriveFileId: driveProof.fileId,
+            proofDriveUrl: driveProof.webViewLink,
+            proofMimeType: driveProof.mimeType,
+            proofFileName: driveProof.fileName,
+            ...(driveProof.sharedWithEmail ? { proofSharedWithEmail: driveProof.sharedWithEmail } : {}),
+          }
+        : {}),
       status: 'pending_verification',
       createdAt,
     };
@@ -546,7 +569,7 @@ export async function submitBillingProof(params: {
       action: 'billing_proof_submitted',
       targetType: 'billingSubmission',
       targetId: docRef.id,
-      reason: `Plan requested: ${planTierRequested}`,
+      reason: `Plan requested: ${planTierRequested}${driveProof ? ' (Google Drive proof)' : ''}`,
     });
     return { id: docRef.id, ...record };
   } catch (error) {
@@ -554,12 +577,20 @@ export async function submitBillingProof(params: {
   }
 }
 
-export async function uploadShopPublicImage(shopId: string, kind: 'logo' | 'banner' | 'item', blob: Blob, mimeType: string): Promise<string> {
-  const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
-  const objectPath = `shops/${shopId}/public/${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
-  const storageRef = ref(storage, objectPath);
-  await uploadBytes(storageRef, blob, { contentType: mimeType });
-  return getDownloadURL(storageRef);
+export async function uploadShopPublicImage(
+  shopId: string,
+  kind: 'logo' | 'banner' | 'item',
+  blob: Blob,
+  mimeType: string
+): Promise<string> {
+  const safeShopId = shopId.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const uploaded = await uploadImageToCloudinary({
+    blob,
+    mimeType,
+    folder: `bridalvault/shops/${safeShopId}/${kind}`,
+    fileName: `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+  });
+  return uploaded.secureUrl;
 }
 
 // Public projection lookup via slugIndex (server-managed) or slugHistory redirect

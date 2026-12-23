@@ -163,6 +163,11 @@ export const LedgerEntrySchema = z.object({
   method: z.string().min(1).max(64),
   reference: z.string().max(160).optional(),
   proofPath: z.string().max(512).optional(),
+  proofDriveFileId: z.string().max(256).optional(),
+  proofDriveUrl: z.string().max(1024).optional(),
+  proofMimeType: z.string().max(128).optional(),
+  proofFileName: z.string().max(256).optional(),
+  proofSharedWithEmail: z.string().max(256).optional(),
   verificationStatus: VerificationStatusSchema,
   overrideReason: z.string().max(500).optional(),
   createdAt: z.string(),
@@ -230,6 +235,9 @@ export interface Shop {
   googleSheetId?: string;
   googleSheetTitle?: string;
   googleSheetLastSyncedAt?: string;
+  workspaceEmail?: string;
+  driveProofFolderId?: string;
+  driveBillingFolderId?: string;
   isDemo?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -378,6 +386,11 @@ export interface BillingSubmission {
   currency: string;
   reference: string;
   proofPath: string;
+  proofDriveFileId?: string;
+  proofDriveUrl?: string;
+  proofMimeType?: string;
+  proofFileName?: string;
+  proofSharedWithEmail?: string;
   status: VerificationStatus;
   reviewerNote?: string;
   createdAt: string;

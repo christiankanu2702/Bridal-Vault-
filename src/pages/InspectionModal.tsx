@@ -172,7 +172,7 @@ export function InspectionModal({ shop, booking, actorUid, onClose, onSaved }: I
                   className="w-40 h-40 object-cover border border-[#DED4C5] bg-[#F3EDE3]"
                 />
                 <div className="space-y-2 text-xs text-[#6E6357]">
-                  <p>Client-compressed for private Storage path: <code className="font-mono">shops/{shop.id}/inspections/</code></p>
+                  <p>Client-compressed before upload to Cloudinary (no Firebase Storage required).</p>
                   {aiAllowed ? (
                     <button
                       type="button"

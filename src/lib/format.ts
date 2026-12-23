@@ -106,9 +106,11 @@ export function formatBytes(bytes: number): string {
 
 export function safeExternalUrl(url: string | undefined): string | null {
   if (!url) return null;
-  if (url.startsWith('/')) return url;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
     return null;
   } catch {

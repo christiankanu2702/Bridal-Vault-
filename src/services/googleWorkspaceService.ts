@@ -25,7 +25,7 @@ async function workspaceFetch(url: string, init: RequestInit): Promise<Response>
   const token = requireToken();
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${token}`);
-  if (init.body && !headers.has('Content-Type')) {
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   const resp = await fetch(url, { ...init, headers });
@@ -401,3 +401,167 @@ export async function syncBoutiqueToSheet(params: {
     },
   };
 }
+
+// ------------------------------------------
+// Google Drive (private payment proofs & PDFs)
+// ------------------------------------------
+const DRIVE_FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+function escapeDriveQueryValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+async function isDriveFolderAlive(folderId: string): Promise<boolean> {
+  const resp = await workspaceFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?fields=id,trashed,mimeType`,
+    { method: 'GET' }
+  );
+  if (resp.status === 404 || resp.status === 403) return false;
+  if (!resp.ok) return false;
+  const data = (await resp.json()) as { trashed?: boolean; mimeType?: string };
+  return data.trashed !== true && data.mimeType === DRIVE_FOLDER_MIME;
+}
+
+async function findOrCreateDriveFolder(name: string, parentId?: string): Promise<string> {
+  const clauses = [
+    `mimeType = '${DRIVE_FOLDER_MIME}'`,
+    `name = '${escapeDriveQueryValue(name)}'`,
+    'trashed = false',
+  ];
+  if (parentId) {
+    clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
+  }
+  const q = encodeURIComponent(clauses.join(' and '));
+  const listResp = await workspaceFetch(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`,
+    { method: 'GET' }
+  );
+  if (listResp.ok) {
+    const listData = (await listResp.json()) as { files?: Array<{ id: string }> };
+    if (listData.files && listData.files.length > 0) {
+      return listData.files[0].id;
+    }
+  }
+
+  const createResp = await workspaceFetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    body: JSON.stringify({
+      name,
+      mimeType: DRIVE_FOLDER_MIME,
+      ...(parentId ? { parents: [parentId] } : {}),
+    }),
+  });
+  if (!createResp.ok) {
+    const errBody = await createResp.json().catch(() => ({}));
+    throw new Error(
+      (errBody as { error?: { message?: string } })?.error?.message ||
+        `Google Drive could not create the "${name}" folder.`
+    );
+  }
+  const created = (await createResp.json()) as { id: string };
+  return created.id;
+}
+
+async function shareDriveFilePrivately(fileId: string, email: string): Promise<{ ok: boolean; warning?: string }> {
+  const cleanEmail = stripCrlf(email);
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { ok: false };
+  }
+  const resp = await workspaceFetch(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=false`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'user',
+        role: 'reader',
+        emailAddress: cleanEmail,
+      }),
+    }
+  );
+  if (!resp.ok) {
+    const errBody = await resp.json().catch(() => ({}));
+    const msg =
+      (errBody as { error?: { message?: string } })?.error?.message ||
+      'Could not automatically share access.';
+    return { ok: false, warning: `Uploaded privately, but sharing with ${cleanEmail} failed (${msg}). Share it directly in Google Drive.` };
+  }
+  return { ok: true };
+}
+
+export interface DriveProofUploadResult {
+  fileId: string;
+  webViewLink: string;
+  folderId: string;
+  sharedWithEmail?: string;
+  shareWarning?: string;
+}
+
+export async function uploadPrivateProofToDrive(params: {
+  shopName: string;
+  folderKind: 'billing_proofs' | 'payment_receipts';
+  fileName: string;
+  blob: Blob;
+  mimeType: 'application/pdf' | 'image/webp' | 'image/jpeg';
+  cachedFolderId?: string;
+  shareWithEmail?: string;
+}): Promise<DriveProofUploadResult> {
+  const { shopName, folderKind, fileName, blob, mimeType, cachedFolderId, shareWithEmail } = params;
+
+  let targetFolderId = '';
+  if (cachedFolderId && (await isDriveFolderAlive(cachedFolderId))) {
+    targetFolderId = cachedFolderId;
+  } else {
+    const rootFolderName = `BridalVault — ${shopName} (Do Not Delete)`;
+    const rootId = await findOrCreateDriveFolder(rootFolderName);
+    const subName = folderKind === 'billing_proofs' ? 'Billing Proofs' : 'Payment Receipts';
+    targetFolderId = await findOrCreateDriveFolder(subName, rootId);
+  }
+
+  const metadata = {
+    name: fileName,
+    mimeType,
+    parents: [targetFolderId],
+  };
+
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append('file', blob, fileName);
+
+  const uploadResp = await workspaceFetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink,mimeType',
+    {
+      method: 'POST',
+      body: form,
+    }
+  );
+  if (!uploadResp.ok) {
+    const errBody = await uploadResp.json().catch(() => ({}));
+    throw new Error(
+      (errBody as { error?: { message?: string } })?.error?.message ||
+        'Google Drive could not upload the payment proof.'
+    );
+  }
+
+  const uploaded = (await uploadResp.json()) as { id: string; webViewLink?: string };
+  const webViewLink = uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`;
+
+  let sharedWith: string | undefined;
+  let shareWarning: string | undefined;
+  if (shareWithEmail?.trim()) {
+    const shareRes = await shareDriveFilePrivately(uploaded.id, shareWithEmail);
+    if (shareRes.ok) {
+      sharedWith = stripCrlf(shareWithEmail);
+    } else if (shareRes.warning) {
+      shareWarning = shareRes.warning;
+    }
+  }
+
+  return {
+    fileId: uploaded.id,
+    webViewLink,
+    folderId: targetFolderId,
+    sharedWithEmail: sharedWith,
+    shareWarning,
+  };
+}
+
