@@ -4,7 +4,7 @@ service firebase.storage {
     function isSignedIn() { return request.auth != null; }
     function isSuperAdmin() { return isSignedIn() && request.auth.token.superAdmin == true; }
     function membershipPath(shopId) {
-      return /databases/ai-studio-5835e300-9030-4ce1-8daf-2f984dd1af92/documents/shops/$(shopId)/memberships/$(request.auth.uid);
+      return /databases/(default)/documents/shops/$(shopId)/memberships/$(request.auth.uid);
     }
     function isMember(shopId) {
       return isSignedIn() &&

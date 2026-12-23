@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0639805966",
-  "appId": "1:715487607162:web:b99f31053a8bfc2f1cbec3",
-  "apiKey": "AIzaSyD-6j0YpyT48eEIKSmioCkiKnUsFWm_CtA",
-  "authDomain": "gen-lang-client-0639805966.firebaseapp.com",
-  "storageBucket": "gen-lang-client-0639805966.firebasestorage.app",
-  "messagingSenderId": "715487607162",
-  "measurementId": "",
-  "oAuthClientId": "715487607162-vcas9lu9r9a4m5l7e0acajhh6vk4u9kf.apps.googleusercontent.com",
+  "projectId": "bridal-vault",
+  "appId": "1:265295433393:web:1b3c32faf12626e6035c90",
+  "apiKey": "AIzaSyDYx_weWd4r5Q00LSYHnriCfpYPTyGm4ok",
+  "authDomain": "bridal-vault.firebaseapp.com",
+  "storageBucket": "bridal-vault.firebasestorage.app",
+  "messagingSenderId": "265295433393",
+  "measurementId": "G-N0NW3YVPK6",
+  "oAuthClientId": "",
   "recaptchaSiteKey": "",
-  "firestoreDatabaseId": "ai-studio-5835e300-9030-4ce1-8daf-2f984dd1af92"
+  "firestoreDatabaseId": "(default)"
 }
